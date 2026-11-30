@@ -190,15 +190,75 @@ extension [BookmarkNode] {
         }
     }
 
-    /// Verschiebt einen Knoten in einen Ziel-Ordner (oder auf Root-Ebene wenn targetFolderID nil).
-    /// Entfernt zuerst den Knoten, fügt ihn dann am Ziel ein.
-    mutating func move(id: UUID, toFolder targetFolderID: UUID?) {
-        guard let node = remove(id: id) else { return }
-        if let targetFolderID {
-            insert(node, intoFolderWithID: targetFolderID)
-        } else {
-            self.append(node)
+    /// Verschiebt einen Knoten in einen Ziel-Ordner (oder ans Ende der Root-Ebene wenn targetFolderID nil).
+    @discardableResult
+    mutating func move(id: UUID, toFolder targetFolderID: UUID?) -> Bool {
+        move(id: id, to: targetFolderID.map { .into($0) } ?? .rootEnd)
+    }
+
+    /// Verschiebt einen Knoten an die angegebene Position im Baum.
+    /// Gibt `false` zurück (Baum unverändert), wenn das Ziel der Knoten selbst oder in seinem
+    /// eigenen Teilbaum liegt — sonst ginge der Teilbaum beim Einfügen verloren.
+    @discardableResult
+    mutating func move(id: UUID, to position: BookmarkDropPosition) -> Bool {
+        guard canMove(id: id, to: position), let node = remove(id: id) else { return false }
+        // Index erst NACH dem Entfernen bestimmen, damit Verschiebungen im selben Array stimmen.
+        // Fallback auf die Root-Ebene, damit der Knoten nie verloren geht.
+        if !place(node, at: position) { append(node) }
+        return true
+    }
+
+    /// Prüft, ob `id` an `position` verschoben werden darf.
+    func canMove(id: UUID, to position: BookmarkDropPosition) -> Bool {
+        guard contains(id: id) else { return false }
+        let targetID: UUID
+        switch position {
+        case .before(let t), .after(let t), .into(let t): targetID = t
+        case .rootEnd: return true
         }
+        return targetID != id && !isDescendant(targetID, of: id)
+    }
+
+    /// Ist `id` irgendwo unterhalb des Ordners `ancestorID` (ohne diesen selbst)?
+    func isDescendant(_ id: UUID, of ancestorID: UUID) -> Bool {
+        folder(id: ancestorID)?.children.contains(id: id) ?? false
+    }
+
+    /// Enthält der Baum (rekursiv) einen Knoten mit dieser ID?
+    func contains(id: UUID) -> Bool {
+        contains { node in
+            node.id == id || (node.children?.contains(id: id) ?? false)
+        }
+    }
+
+    /// Sucht rekursiv den Ordner mit der gegebenen ID.
+    func folder(id: UUID) -> BookmarkFolder? {
+        for node in self {
+            if case .folder(let f) = node {
+                if f.id == id { return f }
+                if let found = f.children.folder(id: id) { return found }
+            }
+        }
+        return nil
+    }
+
+    /// Alle Ordner in Tiefensuche, jeweils mit ihrer Verschachtelungstiefe (Root = 0).
+    func folderTree(depth: Int = 0) -> [(folder: BookmarkFolder, depth: Int)] {
+        var result: [(folder: BookmarkFolder, depth: Int)] = []
+        for node in self {
+            if case .folder(let f) = node {
+                result.append((f, depth))
+                result.append(contentsOf: f.children.folderTree(depth: depth + 1))
+            }
+        }
+        return result
+    }
+
+    /// Legt einen neuen Ordner im Ordner `parentID` an (nil = Root-Ebene).
+    mutating func addFolder(_ folder: BookmarkFolder, inFolder parentID: UUID?) {
+        let node = BookmarkNode.folder(folder)
+        let position: BookmarkDropPosition = parentID.map { .into($0) } ?? .rootEnd
+        if !place(node, at: position) { append(node) }
     }
 
     /// Aktualisiert den Pfad eines Repository-Lesezeichens mit der gegebenen ID.
@@ -216,17 +276,47 @@ extension [BookmarkNode] {
         }
     }
 
-    private mutating func insert(_ node: BookmarkNode, intoFolderWithID folderID: UUID) {
+    /// Fügt den Knoten an der Position ein. Gibt `false` zurück, wenn das Ziel nicht existiert.
+    private mutating func place(_ node: BookmarkNode, at position: BookmarkDropPosition) -> Bool {
+        switch position {
+        case .rootEnd:
+            append(node)
+            return true
+        case .before(let t):
+            if let i = firstIndex(where: { $0.id == t }) {
+                insert(node, at: i)
+                return true
+            }
+        case .after(let t):
+            if let i = firstIndex(where: { $0.id == t }) {
+                insert(node, at: i + 1)
+                return true
+            }
+        case .into:
+            break
+        }
         for i in indices {
-            if case .folder(var folder) = self[i] {
-                if folder.id == folderID {
-                    folder.children.append(node)
-                    self[i] = .folder(folder)
-                    return
-                }
-                folder.children.insert(node, intoFolderWithID: folderID)
+            guard case .folder(var folder) = self[i] else { continue }
+            if case .into(let t) = position, folder.id == t {
+                folder.children.append(node)
                 self[i] = .folder(folder)
+                return true
+            }
+            if folder.children.place(node, at: position) {
+                self[i] = .folder(folder)
+                return true
             }
         }
+        return false
     }
+}
+
+/// Zielposition beim Verschieben eines Lesezeichen-Knotens.
+enum BookmarkDropPosition: Equatable {
+    case before(UUID)
+    case after(UUID)
+    /// Am Ende der Kinder des Ordners.
+    case into(UUID)
+    /// Am Ende der obersten Ebene.
+    case rootEnd
 }

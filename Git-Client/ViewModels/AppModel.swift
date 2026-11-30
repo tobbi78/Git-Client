@@ -139,8 +139,8 @@ final class AppModel {
         persist()
     }
 
-    func addFolder(name: String) {
-        bookmarkNodes.append(.folder(BookmarkFolder(name: name)))
+    func addFolder(name: String, parentID: UUID? = nil) {
+        bookmarkNodes.addFolder(BookmarkFolder(name: name), inFolder: parentID)
         persist()
     }
 
@@ -150,8 +150,15 @@ final class AppModel {
     }
 
     func move(id: UUID, toFolder folderID: UUID?) {
-        bookmarkNodes.move(id: id, toFolder: folderID)
+        move(id: id, to: folderID.map { .into($0) } ?? .rootEnd)
+    }
+
+    /// Verschiebt einen Knoten an eine Position im Baum. Gibt `false` zurück, wenn das Ziel ungültig ist.
+    @discardableResult
+    func move(id: UUID, to position: BookmarkDropPosition) -> Bool {
+        guard bookmarkNodes.move(id: id, to: position) else { return false }
         persist()
+        return true
     }
 
     func delete(id: UUID) {

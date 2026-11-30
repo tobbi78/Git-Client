@@ -7,7 +7,8 @@
 //  Baum-Darstellung via ScrollView + rekursivem BookmarkNodeView (KEIN NSOutlineView).
 //  NSOutlineView (List/OutlineGroup auf macOS) fängt Mouse-Events vor SwiftUI ab.
 //
-//  Drag & Drop: .draggable/.dropDestination (modernes Transferable-API), kein NSItemProvider.
+//  Drag & Drop: .draggable (Transferable-String mit der Knoten-UUID) als Quelle, DropDelegate je Zeile
+//  als Ziel. Die Position (davor/danach/hinein) ergibt sich aus der Mausposition innerhalb der Zeile.
 //
 
 import SwiftUI
@@ -22,7 +23,8 @@ struct RepositoryBrowserView: View {
     @State private var isRenaming = false
     @State private var renamingID: UUID? = nil
     @State private var renameText = ""
-    @State private var dragTargetFolderID: UUID? = nil
+    @State private var newFolderParentID: UUID? = nil
+    @State private var dropTarget: BookmarkDropPosition? = nil
 
     var body: some View {
         NavigationStack {
@@ -68,12 +70,9 @@ struct RepositoryBrowserView: View {
                             node: .repository(repo),
                             depth: 0,
                             isInFavoritesSection: true,
-                            dragTargetFolderID: $dragTargetFolderID,
-                            onRequestRename: { id, name in
-                                renamingID = id
-                                renameText = name
-                                isRenaming = true
-                            }
+                            dropTarget: $dropTarget,
+                            onRequestRename: requestRename,
+                            onRequestNewSubfolder: requestNewSubfolder
                         )
                     }
                     Divider()
@@ -83,18 +82,36 @@ struct RepositoryBrowserView: View {
                     BookmarkNodeView(
                         node: node,
                         depth: 0,
-                        dragTargetFolderID: $dragTargetFolderID,
-                        onRequestRename: { id, name in
-                            renamingID = id
-                            renameText = name
-                            isRenaming = true
-                        }
+                        dropTarget: $dropTarget,
+                        onRequestRename: requestRename,
+                        onRequestNewSubfolder: requestNewSubfolder
                     )
                 }
+                // Freie Fläche am Ende: Ablage auf der obersten Ebene (z.B. um etwas aus einem Ordner zu lösen).
+                Color.clear
+                    .frame(maxWidth: .infinity, minHeight: 40)
+                    .overlay(alignment: .top) { dropLine(visible: dropTarget == .rootEnd, leading: 8) }
+                    .contentShape(Rectangle())
+                    .onDrop(of: [.plainText], delegate: BookmarkDropDelegate(
+                        positionFor: { _ in .rootEnd },
+                        dropTarget: $dropTarget,
+                        perform: { appModel.move(id: $0, to: $1) }
+                    ))
             }
             .padding(.horizontal, 6)
             .padding(.vertical, 6)
         }
+    }
+
+    private func requestRename(id: UUID, name: String) {
+        renamingID = id
+        renameText = name
+        isRenaming = true
+    }
+
+    private func requestNewSubfolder(parentID: UUID) {
+        newFolderParentID = parentID
+        isAddingFolder = true
     }
 
     // MARK: - Toolbar
@@ -114,6 +131,7 @@ struct RepositoryBrowserView: View {
         }
         ToolbarItem(placement: .secondaryAction) {
             Button("Neuer Ordner", systemImage: "folder.badge.plus") {
+                newFolderParentID = nil
                 isAddingFolder = true
             }
         }
@@ -123,7 +141,7 @@ struct RepositoryBrowserView: View {
 
     private var newFolderSheet: some View {
         VStack(spacing: 20) {
-            Text("Neuer Ordner").font(.headline)
+            Text(newFolderParentID == nil ? "Neuer Ordner" : "Neuer Unterordner").font(.headline)
             TextField("Name", text: $newFolderName)
                 .textFieldStyle(.roundedBorder)
                 .frame(minWidth: 240)
@@ -132,7 +150,7 @@ struct RepositoryBrowserView: View {
                     .keyboardShortcut(.cancelAction)
                 Button("Erstellen") {
                     let name = newFolderName.trimmingCharacters(in: .whitespaces)
-                    if !name.isEmpty { appModel.addFolder(name: name) }
+                    if !name.isEmpty { appModel.addFolder(name: name, parentID: newFolderParentID) }
                     isAddingFolder = false; newFolderName = ""
                 }
                 .keyboardShortcut(.defaultAction)
@@ -179,6 +197,94 @@ private struct OptionalDraggable: ViewModifier {
     }
 }
 
+// MARK: - Drop-Ziel
+
+/// Drop-Ziel für eine Zeile (oder die freie Fläche am Ende). Die Position wird aus der
+/// Mausposition berechnet und als `dropTarget` für die Einfügelinie veröffentlicht.
+private struct BookmarkDropDelegate: DropDelegate {
+    let positionFor: (CGPoint) -> BookmarkDropPosition
+    @Binding var dropTarget: BookmarkDropPosition?
+    let perform: @MainActor (UUID, BookmarkDropPosition) -> Void
+
+    func validateDrop(info: DropInfo) -> Bool {
+        info.hasItemsConforming(to: [.plainText])
+    }
+
+    func dropEntered(info: DropInfo) {
+        dropTarget = positionFor(info.location)
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        let position = positionFor(info.location)
+        if dropTarget != position { dropTarget = position }
+        return DropProposal(operation: .move)
+    }
+
+    func dropExited(info: DropInfo) {
+        // Betritt der Zeiger direkt eine andere Zeile, setzt deren dropUpdated das Ziel sofort neu.
+        dropTarget = nil
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        let position = positionFor(info.location)
+        dropTarget = nil
+        guard let provider = info.itemProviders(for: [.plainText]).first else { return false }
+        let perform = perform
+        _ = provider.loadObject(ofClass: String.self) { string, _ in
+            guard let string, let id = UUID(uuidString: string) else { return }
+            Task { @MainActor in perform(id, position) }
+        }
+        return true
+    }
+}
+
+/// Misst die Zeilenhöhe, zeichnet die Einfügelinie und hängt das Drop-Ziel an.
+private struct BookmarkRowDrop: ViewModifier {
+    let nodeID: UUID
+    let isFolder: Bool
+    let hasVisibleChildren: Bool
+    let isEnabled: Bool
+    let indent: CGFloat
+    @Binding var rowHeight: CGFloat
+    @Binding var dropTarget: BookmarkDropPosition?
+    let perform: @MainActor (UUID, BookmarkDropPosition) -> Void
+
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowHeight = $0 }
+                .overlay(alignment: .top) { dropLine(visible: dropTarget == .before(nodeID), leading: indent) }
+                .overlay(alignment: .bottom) { dropLine(visible: dropTarget == .after(nodeID), leading: indent) }
+                .onDrop(of: [.plainText], delegate: BookmarkDropDelegate(
+                    positionFor: position(for:),
+                    dropTarget: $dropTarget,
+                    perform: perform
+                ))
+        } else {
+            content
+        }
+    }
+
+    private func position(for location: CGPoint) -> BookmarkDropPosition {
+        guard isFolder else { return location.y < rowHeight / 2 ? .before(nodeID) : .after(nodeID) }
+        if location.y < rowHeight * 0.25 { return .before(nodeID) }
+        if location.y > rowHeight * 0.75 && !hasVisibleChildren { return .after(nodeID) }
+        return .into(nodeID)
+    }
+}
+
+/// Akzentfarbene Einfügelinie.
+@ViewBuilder
+private func dropLine(visible: Bool, leading: CGFloat) -> some View {
+    if visible {
+        Capsule()
+            .fill(Color.accentColor)
+            .frame(height: 2)
+            .padding(.leading, leading)
+            .allowsHitTesting(false)
+    }
+}
+
 // MARK: - Rekursiver Baumknoten
 
 private struct BookmarkNodeView: View {
@@ -186,11 +292,13 @@ private struct BookmarkNodeView: View {
     let depth: Int
     /// Zeile steht im Favoriten-Abschnitt: kein Drag, kein Verschieben-Menü, kein Pin-Symbol.
     var isInFavoritesSection = false
-    @Binding var dragTargetFolderID: UUID?
+    @Binding var dropTarget: BookmarkDropPosition?
     let onRequestRename: (UUID, String) -> Void
+    let onRequestNewSubfolder: (UUID) -> Void
 
     @State private var isExpanded = true
     @State private var isHovered = false
+    @State private var rowHeight: CGFloat = 30
     @Environment(AppModel.self) private var appModel
 
     private static let rowPaddingV: CGFloat = 5
@@ -269,6 +377,7 @@ private struct BookmarkNodeView: View {
         .onHover { isHovered = $0 }
         .onTapGesture { if pathExists { appModel.openRepository(repo) } }
         .modifier(OptionalDraggable(id: isInFavoritesSection ? nil : node.id.uuidString))
+        .modifier(rowDropModifier)
         .contextMenu { repoContextMenu(node: node, repo: repo, pathExists: pathExists) }
     }
 
@@ -324,8 +433,9 @@ private struct BookmarkNodeView: View {
                     BookmarkNodeView(
                         node: child,
                         depth: depth + 1,
-                        dragTargetFolderID: $dragTargetFolderID,
-                        onRequestRename: onRequestRename
+                        dropTarget: $dropTarget,
+                        onRequestRename: onRequestRename,
+                        onRequestNewSubfolder: onRequestNewSubfolder
                     )
                 }
             }
@@ -340,10 +450,10 @@ private struct BookmarkNodeView: View {
                 .frame(width: 12)
             Image(systemName: "folder")
                 .font(.callout)
-                .foregroundStyle(dragTargetFolderID == folder.id ? Color.accentColor : Color.secondary)
+                .foregroundStyle(dropTarget == .into(folder.id) ? Color.accentColor : Color.secondary)
             Text(folder.name)
                 .font(.callout)
-                .fontWeight(dragTargetFolderID == folder.id ? .semibold : .regular)
+                .fontWeight(dropTarget == .into(folder.id) ? .semibold : .regular)
             Spacer()
         }
         .padding(.leading, leadingPadding)
@@ -351,7 +461,7 @@ private struct BookmarkNodeView: View {
         .padding(.vertical, Self.rowPaddingV)
         .background(
             RoundedRectangle(cornerRadius: 6)
-                .fill(dragTargetFolderID == folder.id
+                .fill(dropTarget == .into(folder.id)
                       ? Color.accentColor.opacity(0.15)
                       : isHovered
                         ? Color(nsColor: .selectedContentBackgroundColor).opacity(0.35)
@@ -362,15 +472,8 @@ private struct BookmarkNodeView: View {
         .onTapGesture {
             withAnimation(.easeInOut(duration: 0.15)) { isExpanded.toggle() }
         }
-        // Drop-Ziel: akzeptiert UUID-Strings (von .draggable oben)
-        .dropDestination(for: String.self) { items, _ in
-            guard let uuidString = items.first,
-                  let uuid = UUID(uuidString: uuidString) else { return false }
-            appModel.move(id: uuid, toFolder: folder.id)
-            return true
-        } isTargeted: { targeted in
-            dragTargetFolderID = targeted ? folder.id : nil
-        }
+        .modifier(OptionalDraggable(id: folder.id.uuidString))
+        .modifier(rowDropModifier)
         .contextMenu { folderContextMenu(node: .folder(folder)) }
     }
 
@@ -412,9 +515,15 @@ private struct BookmarkNodeView: View {
 
     @ViewBuilder
     private func folderContextMenu(node: BookmarkNode) -> some View {
+        Button("Neuer Unterordner…") {
+            onRequestNewSubfolder(node.id)
+        }
+
         Button("Umbenennen") {
             onRequestRename(node.id, node.displayName)
         }
+
+        moveMenu(for: node)
 
         Divider()
 
@@ -425,20 +534,40 @@ private struct BookmarkNodeView: View {
 
     // Eigenständige View-func damit kein `let` in @ViewBuilder nötig ist
     private func moveMenu(for node: BookmarkNode) -> some View {
-        let folders = appModel.bookmarkNodes.allFolders()
+        // Ordner eingerückt; der Knoten selbst und sein Teilbaum sind keine gültigen Ziele.
+        let folders = appModel.bookmarkNodes.folderTree().filter {
+            appModel.bookmarkNodes.canMove(id: node.id, to: .into($0.folder.id))
+        }
         return Menu("In Ordner verschieben") {
             Button("Auf Root-Ebene") {
                 appModel.move(id: node.id, toFolder: nil)
             }
             if !folders.isEmpty {
                 Divider()
-                ForEach(folders) { folder in
-                    Button(folder.name) {
-                        appModel.move(id: node.id, toFolder: folder.id)
+                ForEach(folders, id: \.folder.id) { entry in
+                    Button(String(repeating: "\u{2003}", count: entry.depth) + entry.folder.name) {
+                        appModel.move(id: node.id, toFolder: entry.folder.id)
                     }
                 }
             }
         }
+    }
+
+    // MARK: - Drop
+
+    /// Einfügelinie + Drop-Delegate für diese Zeile. Im Favoriten-Abschnitt gibt es kein Ziel.
+    private var rowDropModifier: some ViewModifier {
+        BookmarkRowDrop(
+            nodeID: node.id,
+            isFolder: node.isFolder,
+            // Bei aufgeklapptem Ordner mit Kindern wäre „danach“ optisch der Platz vor dem ersten Kind.
+            hasVisibleChildren: isExpanded && !(node.children?.isEmpty ?? true),
+            isEnabled: !isInFavoritesSection,
+            indent: node.isFolder ? leadingPadding : leadingPadding + Self.indentPerLevel,
+            rowHeight: $rowHeight,
+            dropTarget: $dropTarget,
+            perform: { appModel.move(id: $0, to: $1) }
+        )
     }
 
     // MARK: - Hilfsmethode

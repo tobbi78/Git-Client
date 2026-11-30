@@ -7,7 +7,7 @@
 //  Baum-Darstellung via ScrollView + rekursivem BookmarkNodeView (KEIN NSOutlineView).
 //  NSOutlineView (List/OutlineGroup auf macOS) fängt Mouse-Events vor SwiftUI ab.
 //
-//  Drag & Drop: .draggable (Transferable-String mit der Knoten-UUID) als Quelle, DropDelegate je Zeile
+//  Drag & Drop: .onDrag (String mit der Knoten-UUID) als Quelle, DropDelegate je Zeile
 //  als Ziel. Die Position (davor/danach/hinein) ergibt sich aus der Mausposition innerhalb der Zeile.
 //
 
@@ -94,6 +94,7 @@ struct RepositoryBrowserView: View {
                     .contentShape(Rectangle())
                     .onDrop(of: [.plainText], delegate: BookmarkDropDelegate(
                         positionFor: { _ in .rootEnd },
+                        isValid: appModel.canDropDraggedBookmark,
                         dropTarget: $dropTarget,
                         perform: { appModel.move(id: $0, to: $1) }
                     ))
@@ -184,13 +185,18 @@ struct RepositoryBrowserView: View {
 
 // MARK: - Optionales Draggable
 
-/// `.draggable` lässt sich nicht bedingt anwenden; ohne ID bleibt die Zeile ein reines Ziel.
+/// Ohne ID bleibt die Zeile ein reines Ziel. `.onDrag` statt `.draggable`, weil nur dieses den Drag-Start meldet.
 private struct OptionalDraggable: ViewModifier {
     let id: String?
+    /// Wird beim Start des Ziehens aufgerufen, damit Drop-Ziele ungültige Positionen schon beim Darüberfahren erkennen.
+    let onDragStart: () -> Void
 
     func body(content: Content) -> some View {
         if let id {
-            content.draggable(id)
+            content.onDrag {
+                onDragStart()
+                return NSItemProvider(object: id as NSString)
+            }
         } else {
             content
         }
@@ -203,6 +209,8 @@ private struct OptionalDraggable: ViewModifier {
 /// Mausposition berechnet und als `dropTarget` für die Einfügelinie veröffentlicht.
 private struct BookmarkDropDelegate: DropDelegate {
     let positionFor: (CGPoint) -> BookmarkDropPosition
+    /// Ist die Position für den gerade gezogenen Knoten ein gültiges Ziel?
+    let isValid: (BookmarkDropPosition) -> Bool
     @Binding var dropTarget: BookmarkDropPosition?
     let perform: @MainActor (UUID, BookmarkDropPosition) -> Void
 
@@ -211,13 +219,21 @@ private struct BookmarkDropDelegate: DropDelegate {
     }
 
     func dropEntered(info: DropInfo) {
-        dropTarget = positionFor(info.location)
+        update(info)
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: update(info) ? .move : .forbidden)
+    }
+
+    /// Setzt die Einfügelinie nur für gültige Positionen. Gibt die Gültigkeit zurück.
+    @discardableResult
+    private func update(_ info: DropInfo) -> Bool {
         let position = positionFor(info.location)
-        if dropTarget != position { dropTarget = position }
-        return DropProposal(operation: .move)
+        let valid = isValid(position)
+        let target = valid ? position : nil
+        if dropTarget != target { dropTarget = target }
+        return valid
     }
 
     func dropExited(info: DropInfo) {
@@ -228,7 +244,8 @@ private struct BookmarkDropDelegate: DropDelegate {
     func performDrop(info: DropInfo) -> Bool {
         let position = positionFor(info.location)
         dropTarget = nil
-        guard let provider = info.itemProviders(for: [.plainText]).first else { return false }
+        guard isValid(position),
+              let provider = info.itemProviders(for: [.plainText]).first else { return false }
         let perform = perform
         _ = provider.loadObject(ofClass: String.self) { string, _ in
             guard let string, let id = UUID(uuidString: string) else { return }
@@ -247,6 +264,7 @@ private struct BookmarkRowDrop: ViewModifier {
     let indent: CGFloat
     @Binding var rowHeight: CGFloat
     @Binding var dropTarget: BookmarkDropPosition?
+    let isValid: (BookmarkDropPosition) -> Bool
     let perform: @MainActor (UUID, BookmarkDropPosition) -> Void
 
     func body(content: Content) -> some View {
@@ -257,6 +275,7 @@ private struct BookmarkRowDrop: ViewModifier {
                 .overlay(alignment: .bottom) { dropLine(visible: dropTarget == .after(nodeID), leading: indent) }
                 .onDrop(of: [.plainText], delegate: BookmarkDropDelegate(
                     positionFor: position(for:),
+                    isValid: isValid,
                     dropTarget: $dropTarget,
                     perform: perform
                 ))
@@ -376,7 +395,7 @@ private struct BookmarkNodeView: View {
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
         .onTapGesture { if pathExists { appModel.openRepository(repo) } }
-        .modifier(OptionalDraggable(id: isInFavoritesSection ? nil : node.id.uuidString))
+        .modifier(OptionalDraggable(id: isInFavoritesSection ? nil : node.id.uuidString, onDragStart: { appModel.draggingBookmarkID = node.id }))
         .modifier(rowDropModifier)
         .contextMenu { repoContextMenu(node: node, repo: repo, pathExists: pathExists) }
     }
@@ -472,7 +491,7 @@ private struct BookmarkNodeView: View {
         .onTapGesture {
             withAnimation(.easeInOut(duration: 0.15)) { isExpanded.toggle() }
         }
-        .modifier(OptionalDraggable(id: folder.id.uuidString))
+        .modifier(OptionalDraggable(id: folder.id.uuidString, onDragStart: { appModel.draggingBookmarkID = folder.id }))
         .modifier(rowDropModifier)
         .contextMenu { folderContextMenu(node: .folder(folder)) }
     }
@@ -566,6 +585,7 @@ private struct BookmarkNodeView: View {
             indent: node.isFolder ? leadingPadding : leadingPadding + Self.indentPerLevel,
             rowHeight: $rowHeight,
             dropTarget: $dropTarget,
+            isValid: appModel.canDropDraggedBookmark,
             perform: { appModel.move(id: $0, to: $1) }
         )
     }

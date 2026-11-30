@@ -149,6 +149,16 @@ final class AppModel {
         persist()
     }
 
+    /// Knoten, der gerade per Drag & Drop gezogen wird (gesetzt beim Drag-Start). Nur für die Gültigkeitsprüfung
+    /// der Drop-Ziele; ein veralteter Wert ist unkritisch, `move(id:to:)` prüft erneut.
+    var draggingBookmarkID: UUID?
+
+    /// Darf der gerade gezogene Knoten an `position` abgelegt werden? Ohne bekannten Knoten gilt jede Position als gültig.
+    func canDropDraggedBookmark(at position: BookmarkDropPosition) -> Bool {
+        guard let id = draggingBookmarkID else { return true }
+        return bookmarkNodes.canMove(id: id, to: position)
+    }
+
     func move(id: UUID, toFolder folderID: UUID?) {
         move(id: id, to: folderID.map { .into($0) } ?? .rootEnd)
     }
@@ -156,6 +166,7 @@ final class AppModel {
     /// Verschiebt einen Knoten an eine Position im Baum. Gibt `false` zurück, wenn das Ziel ungültig ist.
     @discardableResult
     func move(id: UUID, to position: BookmarkDropPosition) -> Bool {
+        draggingBookmarkID = nil
         guard bookmarkNodes.move(id: id, to: position) else { return false }
         persist()
         return true

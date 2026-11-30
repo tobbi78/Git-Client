@@ -649,6 +649,121 @@ struct BookmarkNodeTests {
         tree.append(repo)
         #expect(tree.count == 1)
     }
+
+    // MARK: Umsortieren / Verschachteln
+
+    private func ids(_ nodes: [BookmarkNode]) -> [UUID] { nodes.map(\.id) }
+
+    @Test("move vor/nach: Umsortieren auf Root-Ebene in beide Richtungen")
+    func reorderRoot() {
+        let a = makeRepo(name: "A"), b = makeRepo(name: "B"), c = makeRepo(name: "C")
+        var tree: [BookmarkNode] = [.repository(a), .repository(b), .repository(c)]
+        let moved1 = tree.move(id: a.id, to: .after(c.id))
+        #expect(moved1)
+        #expect(ids(tree) == [b.id, c.id, a.id])
+        let moved2 = tree.move(id: a.id, to: .before(b.id))
+        #expect(moved2)
+        #expect(ids(tree) == [a.id, b.id, c.id])
+        let moved3 = tree.move(id: c.id, to: .before(a.id))
+        #expect(moved3)
+        #expect(ids(tree) == [c.id, a.id, b.id])
+    }
+
+    @Test("move vor/nach innerhalb eines verschachtelten Ordners")
+    func reorderNested() {
+        let a = makeRepo(name: "A"), b = makeRepo(name: "B")
+        let inner = BookmarkFolder(name: "Inner", children: [.repository(a), .repository(b)])
+        var tree: [BookmarkNode] = [.folder(BookmarkFolder(name: "Outer", children: [.folder(inner)]))]
+        let moved4 = tree.move(id: b.id, to: .before(a.id))
+        #expect(moved4)
+        #expect(ids(tree.folder(id: inner.id)?.children ?? []) == [b.id, a.id])
+    }
+
+    @Test("move zieht Element aus Ordner neben einen Root-Knoten")
+    func moveOutOfFolderBeforeRoot() {
+        let repo = makeRepo(name: "R"), other = makeRepo(name: "O")
+        let folder = BookmarkFolder(name: "F", children: [.repository(repo)])
+        var tree: [BookmarkNode] = [.folder(folder), .repository(other)]
+        let moved5 = tree.move(id: repo.id, to: .before(other.id))
+        #expect(moved5)
+        #expect(ids(tree) == [folder.id, repo.id, other.id])
+    }
+
+    @Test("move verschachtelt einen Ordner in einen anderen samt Inhalt")
+    func moveFolderIntoFolder() {
+        let repo = makeRepo()
+        let child = BookmarkFolder(name: "Child", children: [.repository(repo)])
+        let target = BookmarkFolder(name: "Target")
+        var tree: [BookmarkNode] = [.folder(child), .folder(target)]
+        let moved6 = tree.move(id: child.id, to: .into(target.id))
+        #expect(moved6)
+        #expect(tree.count == 1)
+        #expect(tree.folder(id: target.id)?.children.first?.id == child.id)
+        #expect(tree.findRepository(id: repo.id) != nil)
+    }
+
+    @Test("move ans Ende der Root-Ebene")
+    func moveRootEnd() {
+        let repo = makeRepo(), other = makeRepo(name: "O")
+        let folder = BookmarkFolder(name: "F", children: [.repository(repo)])
+        var tree: [BookmarkNode] = [.folder(folder), .repository(other)]
+        let moved7 = tree.move(id: repo.id, to: .rootEnd)
+        #expect(moved7)
+        #expect(ids(tree) == [folder.id, other.id, repo.id])
+    }
+
+    @Test("move: Ordner in sich selbst oder eigenen Unterordner wird abgelehnt, nichts geht verloren")
+    func moveFolderIntoOwnSubtree() {
+        let repo = makeRepo()
+        let inner = BookmarkFolder(name: "Inner", children: [.repository(repo)])
+        let outer = BookmarkFolder(name: "Outer", children: [.folder(inner)])
+        var tree: [BookmarkNode] = [.folder(outer)]
+        let before = tree
+        let moved8 = tree.move(id: outer.id, to: .into(outer.id))
+        #expect(!moved8)
+        let moved9 = tree.move(id: outer.id, to: .into(inner.id))
+        #expect(!moved9)
+        let moved10 = tree.move(id: outer.id, to: .before(repo.id))
+        #expect(!moved10)
+        let moved11 = tree.move(id: outer.id, to: .after(outer.id))
+        #expect(!moved11)
+        #expect(tree == before)
+    }
+
+    @Test("move mit unbekannter ID ändert nichts")
+    func moveUnknown() {
+        var tree: [BookmarkNode] = [.repository(makeRepo())]
+        let before = tree
+        let moved12 = tree.move(id: UUID(), to: .rootEnd)
+        #expect(!moved12)
+        #expect(tree == before)
+    }
+
+    @Test("move mit unbekanntem Ziel verliert den Knoten nicht")
+    func moveUnknownTarget() {
+        let repo = makeRepo()
+        var tree: [BookmarkNode] = [.repository(repo)]
+        let moved13 = tree.move(id: repo.id, to: .into(UUID()))
+        #expect(moved13)
+        #expect(tree.findRepository(id: repo.id) != nil)
+    }
+
+    @Test("addFolder legt Unterordner an und isDescendant/folderTree liefern Tiefen")
+    func addSubfolder() {
+        let parent = BookmarkFolder(name: "P")
+        let sub = BookmarkFolder(name: "S")
+        let subsub = BookmarkFolder(name: "SS")
+        var tree: [BookmarkNode] = [.folder(parent)]
+        tree.addFolder(sub, inFolder: parent.id)
+        tree.addFolder(subsub, inFolder: sub.id)
+        tree.addFolder(BookmarkFolder(name: "Root"), inFolder: nil)
+        #expect(tree.count == 2)
+        #expect(tree.isDescendant(subsub.id, of: parent.id))
+        #expect(!tree.isDescendant(parent.id, of: parent.id))
+        #expect(!tree.isDescendant(parent.id, of: sub.id))
+        let depths = tree.folderTree().map { "\($0.folder.name)\($0.depth)" }
+        #expect(depths == ["P0", "S1", "SS2", "Root0"])
+    }
 }
 
 // MARK: - BookmarkStore

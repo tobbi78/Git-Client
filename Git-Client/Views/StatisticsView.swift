@@ -144,24 +144,42 @@ struct StatisticsView: View {
     }
 
     private func heatmap(_ data: HeatmapData, columnLabels: [String]) -> some View {
-        Chart(data.cells) { cell in
-            RectangleMark(
-                x: .value("Spalte", columnLabels[min(cell.column, columnLabels.count - 1)]),
-                y: .value("Zeile", cell.row)
-            )
-            .foregroundStyle(heatColor(cell.count, max: data.maxCount))
-            .annotation(position: .overlay) {
-                if cell.count > 0 {
-                    Text("\(cell.count)")
+        let counts = Dictionary(uniqueKeysWithValues: data.cells.map { ($0.id, $0.count) })
+        let labelWidth: CGFloat = data.rows == RepositoryStatistics.weekdayLabels ? 30 : 250
+        return Grid(horizontalSpacing: 2, verticalSpacing: 2) {
+            GridRow {
+                Color.clear.frame(width: labelWidth, height: 1)
+                ForEach(columnLabels.indices, id: \.self) { c in
+                    Text(columnLabels[c])
                         .font(.caption2)
-                        .foregroundStyle(Color.primary)
+                        .foregroundStyle(Color.secondary)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+            ForEach(data.rows, id: \.self) { row in
+                GridRow {
+                    Text(row)
+                        .font(.caption)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(width: labelWidth, alignment: .leading)
+                    ForEach(columnLabels.indices, id: \.self) { c in
+                        let n = counts["\(row)|\(c)"] ?? 0
+                        RoundedRectangle(cornerRadius: 3)
+                            .fill(heatColor(n, max: data.maxCount))
+                            .overlay {
+                                if n > 0 {
+                                    Text("\(n)")
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(Color.primary)
+                                }
+                            }
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 24)
+                    }
                 }
             }
         }
-        .chartXScale(domain: columnLabels)
-        .chartYScale(domain: data.rows)
-        .chartXAxis { AxisMarks(position: .top) { _ in AxisValueLabel() } }
-        .frame(height: CGFloat(data.rows.count) * 26 + 30)
     }
 
     private func heatColor(_ count: Int, max maxCount: Int) -> Color {

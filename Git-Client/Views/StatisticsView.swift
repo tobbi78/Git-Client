@@ -146,6 +146,7 @@ struct StatisticsView: View {
     private func heatmap(_ data: HeatmapData, columnLabels: [String]) -> some View {
         let counts = Dictionary(uniqueKeysWithValues: data.cells.map { ($0.id, $0.count) })
         let labelWidth: CGFloat = data.rows == RepositoryStatistics.weekdayLabels ? 30 : 250
+        let sumWidth: CGFloat = 52
         return Grid(horizontalSpacing: 2, verticalSpacing: 2) {
             GridRow {
                 Color.clear.frame(width: labelWidth, height: 1)
@@ -155,6 +156,10 @@ struct StatisticsView: View {
                         .foregroundStyle(Color.secondary)
                         .frame(maxWidth: .infinity)
                 }
+                Text("Summe")
+                    .font(.caption2.bold())
+                    .foregroundStyle(Color.secondary)
+                    .frame(width: sumWidth)
             }
             ForEach(data.rows, id: \.self) { row in
                 GridRow {
@@ -177,10 +182,13 @@ struct StatisticsView: View {
                             .frame(maxWidth: .infinity)
                             .frame(height: 24)
                     }
+                    Text("\(columnLabels.indices.reduce(0) { $0 + (counts["\(row)|\($1)"] ?? 0) })")
+                        .font(.caption.bold().monospacedDigit())
+                        .frame(width: sumWidth)
                 }
             }
             Divider()
-                .gridCellColumns(columnLabels.count + 1)
+                .gridCellColumns(columnLabels.count + 2)
             GridRow {
                 Text("Summe")
                     .font(.caption.bold())
@@ -190,6 +198,9 @@ struct StatisticsView: View {
                         .font(.caption.bold().monospacedDigit())
                         .frame(maxWidth: .infinity)
                 }
+                Text("\(data.columnTotals.reduce(0, +))")
+                    .font(.caption.bold().monospacedDigit())
+                    .frame(width: sumWidth)
             }
         }
     }

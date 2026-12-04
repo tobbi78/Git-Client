@@ -21,6 +21,7 @@
 <nav class="page-toc">
     <p>Inhalt</p>
     <ol>
+        <li><a href="#v2_0">Version 2.0</a></li>
         <li><a href="#v1_8">Version 1.8</a></li>
         <li><a href="#v1_7">Version 1.7</a></li>
         <li><a href="#v1_6">Version 1.6</a></li>
@@ -32,6 +33,43 @@
         <li><a href="#v1_0">Version 1.0</a></li>
     </ol>
 </nav>
+
+<!-- ═══════════════════════════════════════════════════════════ -->
+<h2 id="v2_0">Version 2.0</h2>
+
+<h3>Neu: Detailanalyse in der Statistik</h3>
+<ul>
+    <li>Neue Sektion <strong>„Detailanalyse"</strong> am Ende des Statistik-Fensters mit
+        farbcodierten Heatmaps inklusive Zahlen, Zeilen- und Spaltensummen sowie
+        Gesamtsumme. Drei Auswertungen stehen zur Wahl:
+        <strong>Nach Autor</strong> (Wochentag × Stunde für einen gewählten Autor),
+        <strong>Nach Stunde</strong> (Autoren × Wochentag für eine gewählte Uhrzeit) und
+        <strong>Nach Wochentag</strong> (Autoren × Stunde für einen gewählten Wochentag).</li>
+    <li>Die Autoren-Heatmaps zeigen die 15 aktivsten Autoren; ein Hinweis nennt, wie
+        viele weitere nicht dargestellt sind. Die Summen berücksichtigen alle Autoren.</li>
+</ul>
+
+<h3>Neu: Zeitraumfilter für die gesamte Statistik</h3>
+<ul>
+    <li>Oben im Statistik-Fenster lässt sich der Zeitraum einschränken: Gesamt, letzte
+        30 Tage, letzte 3/6/12 Monate, dieses Jahr oder benutzerdefiniert mit
+        Von-/Bis-Datum. Kennzahlen, Autoren-Anteile, Bus Factor, Diagramme und die
+        Detailanalyse beziehen sich dann nur auf diesen Zeitraum.</li>
+</ul>
+
+<h3>Neu: Uhrzeiten in der Ortszeit des Autors</h3>
+<ul>
+    <li>Wochentag und Tageszeit der Commits werden in der Zeitzone ausgewertet, die im
+        Commit gespeichert ist, nicht mehr in der Zeitzone deines Macs. Das zeigt die
+        tatsächlichen Arbeitszeiten, auch in verteilten Teams.</li>
+</ul>
+
+<h3>Behoben</h3>
+<ul>
+    <li>Statistik: Das Diagramm „Commits pro Autor" stellte Balken und Beschriftungen
+        versetzt und zu dünn dar. Es wird jetzt als Balkenliste mit Label, Balken und
+        Prozentwert gezeichnet.</li>
+</ul>
 
 <!-- ═══════════════════════════════════════════════════════════ -->
 <h2 id="v1_8">Version 1.8</h2>

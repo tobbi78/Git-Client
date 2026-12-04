@@ -4820,6 +4820,9 @@ struct CommitDetailStatisticsTests {
         #expect(h.cells.first { $0.row == "Mo" && $0.column == 9 }?.count == 2)
         #expect(h.cells.first { $0.row == "So" && $0.column == 23 }?.count == 1)
         #expect(h.maxCount == 2)
+        #expect(h.columnTotals.count == 24)
+        #expect(h.columnTotals[9] == 2)
+        #expect(h.columnTotals[23] == 1)
     }
 
     @Test("hourHeatmap: nur Commits der Stunde, Autoren absteigend")
@@ -4840,6 +4843,9 @@ struct CommitDetailStatisticsTests {
         let h = RepositoryStatistics.weekdayHeatmap(records, weekday: 4, maxRows: 3)
         #expect(h.rows.count == 3)
         #expect(h.omittedRows == 2)
+        // Spaltensummen enthalten auch die nicht dargestellten Autoren
+        #expect(h.columnTotals.count == 24)
+        #expect(h.columnTotals.reduce(0, +) == 5)
         #expect(RepositoryStatistics.weekdayHeatmap(records, weekday: 1).cells.isEmpty)
     }
 

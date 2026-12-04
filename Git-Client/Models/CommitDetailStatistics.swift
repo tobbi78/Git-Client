@@ -27,11 +27,13 @@ nonisolated struct HeatmapData: Equatable, Sendable {
     /// Spaltenbeschriftungen; gehören zu den Zellen, damit Daten und Labels nie auseinanderlaufen.
     let columnLabels: [String]
     let cells: [HeatCell]
+    /// Summe je Spalte über *alle* Zeilen (auch über solche, die wegen des Limits nicht dargestellt werden).
+    let columnTotals: [Int]
     let maxCount: Int
     /// Anzahl Zeilen, die wegen des Limits nicht dargestellt werden.
     let omittedRows: Int
 
-    static let empty = HeatmapData(rows: [], columnLabels: [], cells: [], maxCount: 0, omittedRows: 0)
+    static let empty = HeatmapData(rows: [], columnLabels: [], cells: [], columnTotals: [], maxCount: 0, omittedRows: 0)
 }
 
 nonisolated enum StatisticsPeriod: String, CaseIterable, Identifiable, Sendable {
@@ -154,6 +156,7 @@ extension RepositoryStatistics {
             for h in 0..<24 { cells.append(HeatCell(row: label, column: h, count: grid[i][h])) }
         }
         return HeatmapData(rows: weekdayLabels, columnLabels: hourLabels, cells: cells,
+                           columnTotals: (0..<24).map { h in grid.reduce(0) { $0 + $1[h] } },
                            maxCount: cells.map(\.count).max() ?? 0, omittedRows: 0)
     }
 
@@ -187,6 +190,7 @@ extension RepositoryStatistics {
             for c in 0..<columns { cells.append(HeatCell(row: entry.key, column: c, count: entry.counts[c])) }
         }
         return HeatmapData(rows: shown.map(\.key), columnLabels: columnLabels, cells: cells,
+                           columnTotals: (0..<columns).map { c in perAuthor.values.reduce(0) { $0 + $1[c] } },
                            maxCount: cells.map(\.count).max() ?? 0,
                            omittedRows: max(0, ranked.count - maxRows))
     }

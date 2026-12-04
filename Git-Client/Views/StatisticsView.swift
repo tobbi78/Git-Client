@@ -179,6 +179,18 @@ struct StatisticsView: View {
                     }
                 }
             }
+            Divider()
+                .gridCellColumns(columnLabels.count + 1)
+            GridRow {
+                Text("Summe")
+                    .font(.caption.bold())
+                    .frame(width: labelWidth, alignment: .leading)
+                ForEach(columnLabels.indices, id: \.self) { c in
+                    Text("\(c < data.columnTotals.count ? data.columnTotals[c] : 0)")
+                        .font(.caption.bold().monospacedDigit())
+                        .frame(maxWidth: .infinity)
+                }
+            }
         }
     }
 
@@ -190,7 +202,7 @@ struct StatisticsView: View {
     /// Summenbalken je Spalte und je Zeile der Heatmap.
     private func totals(_ data: HeatmapData, columnLabels: [String]) -> some View {
         let perColumn = columnLabels.indices.map { c in
-            (label: columnLabels[c], total: data.cells.filter { $0.column == c }.reduce(0) { $0 + $1.count })
+            (label: columnLabels[c], total: c < data.columnTotals.count ? data.columnTotals[c] : 0)
         }
         let perRow = data.rows.map { r in
             (label: r, total: data.cells.filter { $0.row == r }.reduce(0) { $0 + $1.count })

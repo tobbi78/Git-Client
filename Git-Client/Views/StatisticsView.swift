@@ -24,8 +24,20 @@ struct StatisticsView: View {
                     systemImage: "exclamationmark.triangle",
                     description: Text(msg)
                 )
-            } else if let stats = vm.statistics, stats.totalCommits > 0 {
-                statsContent(stats)
+            } else if let stats = vm.statistics, vm.hasCommits {
+                VStack(spacing: 0) {
+                    periodBar
+                    Divider()
+                    if stats.totalCommits > 0 {
+                        statsContent(stats)
+                    } else {
+                        ContentUnavailableView(
+                            "Keine Commits im Zeitraum",
+                            systemImage: "calendar.badge.exclamationmark",
+                            description: Text("Wähle einen anderen Zeitraum.")
+                        )
+                    }
+                }
             } else {
                 ContentUnavailableView(
                     "Keine Commits",
@@ -47,8 +59,182 @@ struct StatisticsView: View {
                 if !s.authors.isEmpty   { authorsSection(s) }
                 if !s.monthly.isEmpty   { activitySection(s) }
                 rhythmSection(s)
+                detailSection(s)
             }
             .padding(28)
+        }
+    }
+
+    // MARK: - Zeitraum
+
+    private var periodBar: some View {
+        HStack(spacing: 12) {
+            Text("Zeitraum")
+                .font(.subheadline)
+                .foregroundStyle(Color.secondary)
+            Picker("Zeitraum", selection: $vm.period) {
+                ForEach(StatisticsPeriod.allCases) { Text($0.label).tag($0) }
+            }
+            .labelsHidden()
+            .fixedSize()
+            if vm.period == .custom {
+                DatePicker("Von", selection: $vm.customFrom, displayedComponents: .date)
+                DatePicker("Bis", selection: $vm.customTo, displayedComponents: .date)
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 28)
+        .padding(.vertical, 10)
+    }
+
+    // MARK: - Detailanalyse
+
+    private func detailSection(_ s: RepositoryStatistics) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            sectionHeader("Detailanalyse")
+            Text("Uhrzeiten in der Ortszeit des Autors.")
+                .font(.caption)
+                .foregroundStyle(Color.secondary)
+
+            HStack(spacing: 16) {
+                Picker("Auswertung", selection: $vm.detailMode) {
+                    ForEach(StatisticsDetailMode.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+
+                switch vm.detailMode {
+                case .author:
+                    Picker("Autor", selection: $vm.selectedAuthorKey) {
+                        ForEach(s.authors) { a in
+                            Text("\(a.name) (\(a.commitCount))").tag(Optional(a.id))
+                        }
+                    }
+                    .frame(maxWidth: 360)
+                case .hour:
+                    Picker("Stunde", selection: $vm.selectedHour) {
+                        ForEach(0..<24, id: \.self) { Text("\($0) Uhr").tag($0) }
+                    }
+                    .fixedSize()
+                case .weekday:
+                    Picker("Wochentag", selection: $vm.selectedWeekday) {
+                        ForEach(1...7, id: \.self) { Text(weekdayLabels[$0 - 1]).tag($0) }
+                    }
+                    .fixedSize()
+                }
+                Spacer()
+            }
+
+            let data = vm.detail
+            if data.maxCount == 0 {
+                Text("Keine Commits für diese Auswahl.")
+                    .foregroundStyle(Color.secondary)
+            } else {
+                let columnLabels = data.columnLabels
+                heatmap(data, columnLabels: columnLabels)
+                if data.omittedRows > 0 {
+                    Text("+ \(data.omittedRows) weitere Autoren nicht dargestellt")
+                        .font(.caption)
+                        .foregroundStyle(Color.secondary)
+                }
+                totals(data, columnLabels: columnLabels)
+            }
+        }
+    }
+
+    private func heatmap(_ data: HeatmapData, columnLabels: [String]) -> some View {
+        let counts = Dictionary(uniqueKeysWithValues: data.cells.map { ($0.id, $0.count) })
+        let labelWidth: CGFloat = data.rows == RepositoryStatistics.weekdayLabels ? 30 : 250
+        let sumWidth: CGFloat = 52
+        return Grid(horizontalSpacing: 2, verticalSpacing: 2) {
+            GridRow {
+                Color.clear.frame(width: labelWidth, height: 1)
+                ForEach(columnLabels.indices, id: \.self) { c in
+                    Text(columnLabels[c])
+                        .font(.caption2)
+                        .foregroundStyle(Color.secondary)
+                        .frame(maxWidth: .infinity)
+                }
+                Text("Summe")
+                    .font(.caption2.bold())
+                    .foregroundStyle(Color.secondary)
+                    .frame(width: sumWidth)
+            }
+            ForEach(data.rows, id: \.self) { row in
+                GridRow {
+                    Text(row)
+                        .font(.caption)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(width: labelWidth, alignment: .leading)
+                    ForEach(columnLabels.indices, id: \.self) { c in
+                        let n = counts["\(row)|\(c)"] ?? 0
+                        RoundedRectangle(cornerRadius: 3)
+                            .fill(heatColor(n, max: data.maxCount))
+                            .overlay {
+                                if n > 0 {
+                                    Text("\(n)")
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(Color.primary)
+                                }
+                            }
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 24)
+                    }
+                    Text("\(columnLabels.indices.reduce(0) { $0 + (counts["\(row)|\($1)"] ?? 0) })")
+                        .font(.caption.bold().monospacedDigit())
+                        .frame(width: sumWidth)
+                }
+            }
+            Divider()
+                .gridCellColumns(columnLabels.count + 2)
+            GridRow {
+                Text("Summe")
+                    .font(.caption.bold())
+                    .frame(width: labelWidth, alignment: .leading)
+                ForEach(columnLabels.indices, id: \.self) { c in
+                    Text("\(c < data.columnTotals.count ? data.columnTotals[c] : 0)")
+                        .font(.caption.bold().monospacedDigit())
+                        .frame(maxWidth: .infinity)
+                }
+                Text("\(data.columnTotals.reduce(0, +))")
+                    .font(.caption.bold().monospacedDigit())
+                    .frame(width: sumWidth)
+            }
+        }
+    }
+
+    private func heatColor(_ count: Int, max maxCount: Int) -> Color {
+        guard count > 0, maxCount > 0 else { return Color.secondary.opacity(0.06) }
+        return Color.accentColor.opacity(0.2 + 0.8 * Double(count) / Double(maxCount))
+    }
+
+    /// Summenbalken je Spalte und je Zeile der Heatmap.
+    private func totals(_ data: HeatmapData, columnLabels: [String]) -> some View {
+        let perColumn = columnLabels.indices.map { c in
+            (label: columnLabels[c], total: c < data.columnTotals.count ? data.columnTotals[c] : 0)
+        }
+        let perRow = data.rows.map { r in
+            (label: r, total: data.cells.filter { $0.row == r }.reduce(0) { $0 + $1.count })
+        }
+        return VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 8) {
+                subHeader(vm.detailMode == .hour ? "Summe pro Wochentag" : "Summe pro Stunde")
+                Chart(perColumn, id: \.label) { item in
+                    BarMark(x: .value("Spalte", item.label), y: .value("Commits", item.total))
+                        .foregroundStyle(Color.accentColor.gradient)
+                }
+                .chartXScale(domain: columnLabels)
+                .frame(height: 110)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                subHeader(vm.detailMode == .author ? "Summe pro Wochentag" : "Summe pro Autor")
+                barRows(
+                    perRow.map { ($0.label, $0.total, "\($0.total)") },
+                    labelWidth: data.rows == RepositoryStatistics.weekdayLabels ? 30 : 250
+                )
+            }
         }
     }
 
@@ -152,25 +338,11 @@ struct StatisticsView: View {
         VStack(alignment: .leading, spacing: 14) {
             sectionHeader("Commits pro Autor")
             let top = Array(s.authors.prefix(15))
-            // Swift Charts rendert domain[0] oben → absteigend sortiertes Array direkt verwenden
-            let domain = top.map { $0.name }
-            Chart(top) { author in
-                BarMark(
-                    x: .value("Commits", author.commitCount),
-                    y: .value("Autor", author.name)  // name = E-Mail, eindeutig nach Gruppierung
-                )
-                .foregroundStyle(Color.accentColor.gradient)
-                .annotation(position: .trailing, spacing: 6) {
-                    Text(String(format: "%.1f%% (%d)", author.percentage, author.commitCount))
-                        .font(.caption2)
-                        .foregroundStyle(Color.secondary)
-                }
-            }
-            .chartYScale(domain: domain)
-            .chartYAxis {
-                AxisMarks { _ in AxisValueLabel() }
-            }
-            .frame(height: CGFloat(top.count) * 30 + 20)
+            // name = E-Mail, eindeutig nach Gruppierung
+            barRows(
+                top.map { ($0.name, $0.commitCount, String(format: "%.1f%% (%d)", $0.percentage, $0.commitCount)) },
+                labelWidth: 250
+            )
         }
     }
 
@@ -237,6 +409,37 @@ struct StatisticsView: View {
                     }
                 }
                 .frame(height: 130)
+            }
+        }
+    }
+
+    /// Horizontale Balkenliste (Label links, Balken proportional zum Maximum, Wert rechts).
+    /// Eigene Views statt Swift Charts: Charts mit Text-Achse zeichnen hier zu dünne,
+    /// versetzte Balken.
+    private func barRows(
+        _ items: [(label: String, value: Int, detail: String)],
+        labelWidth: CGFloat
+    ) -> some View {
+        let maxValue = Swift.max(items.map(\.value).max() ?? 1, 1)
+        return VStack(alignment: .leading, spacing: 6) {
+            ForEach(items, id: \.label) { item in
+                HStack(spacing: 8) {
+                    Text(item.label)
+                        .font(.caption)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(width: labelWidth, alignment: .leading)
+                    GeometryReader { geo in
+                        RoundedRectangle(cornerRadius: 3)
+                            .fill(Color.accentColor.gradient)
+                            .frame(width: Swift.max(2, geo.size.width * CGFloat(item.value) / CGFloat(maxValue)))
+                    }
+                    .frame(height: 16)
+                    Text(item.detail)
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(Color.secondary)
+                        .frame(width: 100, alignment: .leading)
+                }
             }
         }
     }

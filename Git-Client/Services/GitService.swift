@@ -592,6 +592,12 @@ actor GitService {
         try await runLogAllTolerant(["log", "--all", "--pretty=format:%at"])
     }
 
+    /// Liefert pro Commit Zeitstempel, Autor-Zeitzone, E-Mail und Name (tab-getrennt).
+    /// Parsing in `RepositoryStatistics.parseCommitRecords`.
+    func commitRecordsRaw() async throws -> String {
+        try await runLogAllTolerant(["log", "--all", "--pretty=format:%at%x09%ai%x09%aE%x09%aN"])
+    }
+
     // MARK: - Lokale Repo-Statusabfragen (kein Netzwerk)
 
     /// Name des aktuell ausgecheckten Branches. nil bei detached HEAD oder Fehler.

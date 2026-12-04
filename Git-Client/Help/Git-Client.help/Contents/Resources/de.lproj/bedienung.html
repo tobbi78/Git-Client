@@ -560,7 +560,34 @@
 <p>
     Zwei weitere Diagramme zeigen die Verteilung der Commits nach
     <strong>Wochentag</strong> (Mo–So) und nach <strong>Tageszeit</strong> (0–23 Uhr) —
-    hilfreich, um typische Arbeitszeiten im Projekt zu erkennen.
+    hilfreich, um typische Arbeitszeiten im Projekt zu erkennen. Wochentag und Uhrzeit
+    beziehen sich dabei auf die <strong>Ortszeit des Autors</strong> (Zeitzone, die im
+    Commit gespeichert ist), nicht auf die Zeitzone deines Macs.
+</p>
+
+<h3>Zeitraum</h3>
+<p>
+    Oben im Statistik-Fenster schränkt die Auswahl <strong>Zeitraum</strong> die gesamte
+    Statistik ein: Gesamt, letzte 30 Tage, letzte 3/6/12 Monate, dieses Jahr oder
+    <strong>Benutzerdefiniert</strong> mit Von-/Bis-Datum. Kennzahlen, Autoren-Anteile,
+    Bus Factor, Diagramme und die Detailanalyse beziehen sich dann nur auf Commits
+    in diesem Zeitraum.
+</p>
+
+<h3>Detailanalyse</h3>
+<p>
+    Am Ende der Statistik zeigt eine Heatmap mit Zahlen in den Zellen, wann wer committet.
+    Darunter stehen Summenbalken je Spalte und je Zeile. Drei Auswertungen stehen zur Wahl:
+</p>
+<table>
+    <tr><th>Auswertung</th><th>Auswahl</th><th>Heatmap</th></tr>
+    <tr><td>Nach Autor</td><td>ein Autor</td><td>Wochentag × Stunde</td></tr>
+    <tr><td>Nach Stunde</td><td>eine Stunde (0–23 Uhr)</td><td>Autoren × Wochentag</td></tr>
+    <tr><td>Nach Wochentag</td><td>ein Wochentag (Mo–So)</td><td>Autoren × Stunde</td></tr>
+</table>
+<p>
+    Bei den Autoren-Heatmaps werden die 15 aktivsten Autoren dargestellt; weitere
+    sind in einem Hinweis zusammengefasst.
 </p>
 
 <!-- ═══════════════════════════════════════════════════════════ -->

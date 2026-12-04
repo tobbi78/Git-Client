@@ -180,7 +180,45 @@ extension RepositoryStatistics {
                 guard !s.isEmpty, let ts = TimeInterval(s) else { return nil }
                 return Date(timeIntervalSince1970: ts)
             }
+        let slots = dates.map { weekdayAndHour(of: $0, calendar: cal) }
+        return aggregate(
+            dates: dates, slots: slots, calendar: cal,
+            authors: authors, branchCount: branchCount, tagCount: tagCount
+        )
+    }
 
+    /// Aggregation auf Basis geparster Commit-Records (Ortszeit des Autors),
+    /// optional auf einen Zeitraum eingeschränkt.
+    nonisolated static func aggregate(
+        records: [CommitRecord],
+        authors: [AuthorStat],
+        branchCount: Int,
+        tagCount: Int
+    ) -> RepositoryStatistics {
+        var cal = Calendar(identifier: .gregorian)
+        cal.locale = Locale(identifier: "de_DE")
+        return aggregate(
+            dates: records.map(\.date),
+            slots: records.map { ($0.weekday, $0.hour) },
+            calendar: cal,
+            authors: authors, branchCount: branchCount, tagCount: tagCount
+        )
+    }
+
+    /// ISO-Wochentag (1=Mo…7=So) und Stunde eines Datums im Kalender `calendar`.
+    nonisolated static func weekdayAndHour(of date: Date, calendar: Calendar) -> (weekday: Int, hour: Int) {
+        let calWD = calendar.component(.weekday, from: date)
+        return (calWD == 1 ? 7 : calWD - 1, calendar.component(.hour, from: date))
+    }
+
+    private nonisolated static func aggregate(
+        dates: [Date],
+        slots: [(weekday: Int, hour: Int)],
+        calendar cal: Calendar,
+        authors: [AuthorStat],
+        branchCount: Int,
+        tagCount: Int
+    ) -> RepositoryStatistics {
         guard !dates.isEmpty else {
             return RepositoryStatistics(
                 totalCommits: 0, authorCount: authors.count,
@@ -230,19 +268,16 @@ extension RepositoryStatistics {
         // Calendar.component(.weekday): 1=So, 2=Mo, …, 7=Sa → Umrechnung:
         var wdBuckets = [Int: Int]()
         for d in 1...7 { wdBuckets[d] = 0 }
-        for date in dates {
-            let calWD = cal.component(.weekday, from: date)
-            let isoWD = calWD == 1 ? 7 : calWD - 1
-            wdBuckets[isoWD, default: 0] += 1
+        for slot in slots {
+            wdBuckets[slot.weekday, default: 0] += 1
         }
         let weekday = (1...7).map { DayCount(weekday: $0, count: wdBuckets[$0] ?? 0) }
 
         // Stunden-Buckets
         var hourBuckets = [Int: Int]()
         for h in 0...23 { hourBuckets[h] = 0 }
-        for date in dates {
-            let h = cal.component(.hour, from: date)
-            hourBuckets[h, default: 0] += 1
+        for slot in slots {
+            hourBuckets[slot.hour, default: 0] += 1
         }
         let hourly = (0...23).map { HourCount(hour: $0, count: hourBuckets[$0] ?? 0) }
 

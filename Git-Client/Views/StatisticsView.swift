@@ -131,9 +131,7 @@ struct StatisticsView: View {
                 Text("Keine Commits für diese Auswahl.")
                     .foregroundStyle(Color.secondary)
             } else {
-                let columnLabels = vm.detailMode == .hour
-                    ? weekdayLabels
-                    : (0..<24).map { String($0) }
+                let columnLabels = data.columnLabels
                 heatmap(data, columnLabels: columnLabels)
                 if data.omittedRows > 0 {
                     Text("+ \(data.omittedRows) weitere Autoren nicht dargestellt")
@@ -148,7 +146,7 @@ struct StatisticsView: View {
     private func heatmap(_ data: HeatmapData, columnLabels: [String]) -> some View {
         Chart(data.cells) { cell in
             RectangleMark(
-                x: .value("Spalte", columnLabels[cell.column]),
+                x: .value("Spalte", columnLabels[min(cell.column, columnLabels.count - 1)]),
                 y: .value("Zeile", cell.row)
             )
             .foregroundStyle(heatColor(cell.count, max: data.maxCount))

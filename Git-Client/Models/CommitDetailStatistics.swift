@@ -24,12 +24,14 @@ nonisolated struct HeatCell: Identifiable, Equatable, Sendable {
 /// Matrix für die Heatmap: `rows` in Anzeigereihenfolge (oben → unten).
 nonisolated struct HeatmapData: Equatable, Sendable {
     let rows: [String]
+    /// Spaltenbeschriftungen; gehören zu den Zellen, damit Daten und Labels nie auseinanderlaufen.
+    let columnLabels: [String]
     let cells: [HeatCell]
     let maxCount: Int
     /// Anzahl Zeilen, die wegen des Limits nicht dargestellt werden.
     let omittedRows: Int
 
-    static let empty = HeatmapData(rows: [], cells: [], maxCount: 0, omittedRows: 0)
+    static let empty = HeatmapData(rows: [], columnLabels: [], cells: [], maxCount: 0, omittedRows: 0)
 }
 
 nonisolated enum StatisticsPeriod: String, CaseIterable, Identifiable, Sendable {
@@ -76,6 +78,7 @@ nonisolated enum StatisticsPeriod: String, CaseIterable, Identifiable, Sendable 
 extension RepositoryStatistics {
 
     nonisolated static let weekdayLabels = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
+    nonisolated static let hourLabels = (0..<24).map { String($0) }
 
     /// Parst `git log --pretty=format:%at%x09%ai%x09%aE%x09%aN`.
     /// Wochentag/Stunde werden aus dem Zeitzonen-Offset des Commits (`%ai`) berechnet.
@@ -150,26 +153,27 @@ extension RepositoryStatistics {
         for (i, label) in weekdayLabels.enumerated() {
             for h in 0..<24 { cells.append(HeatCell(row: label, column: h, count: grid[i][h])) }
         }
-        return HeatmapData(rows: weekdayLabels, cells: cells,
+        return HeatmapData(rows: weekdayLabels, columnLabels: hourLabels, cells: cells,
                            maxCount: cells.map(\.count).max() ?? 0, omittedRows: 0)
     }
 
     /// Eine Stunde: Zeilen Autoren, Spalten Wochentag 1–7.
     nonisolated static func hourHeatmap(_ records: [CommitRecord], hour: Int, maxRows: Int = 15) -> HeatmapData {
-        authorMatrix(records.filter { $0.hour == hour }, columns: 7, column: { $0.weekday - 1 }, maxRows: maxRows)
+        authorMatrix(records.filter { $0.hour == hour }, columnLabels: weekdayLabels, column: { $0.weekday - 1 }, maxRows: maxRows)
     }
 
     /// Ein Wochentag (1=Mo…7=So): Zeilen Autoren, Spalten Stunde 0–23.
     nonisolated static func weekdayHeatmap(_ records: [CommitRecord], weekday: Int, maxRows: Int = 15) -> HeatmapData {
-        authorMatrix(records.filter { $0.weekday == weekday }, columns: 24, column: { $0.hour }, maxRows: maxRows)
+        authorMatrix(records.filter { $0.weekday == weekday }, columnLabels: hourLabels, column: { $0.hour }, maxRows: maxRows)
     }
 
     private nonisolated static func authorMatrix(
         _ records: [CommitRecord],
-        columns: Int,
+        columnLabels: [String],
         column: (CommitRecord) -> Int,
         maxRows: Int
     ) -> HeatmapData {
+        let columns = columnLabels.count
         var perAuthor: [String: [Int]] = [:]
         for r in records {
             perAuthor[r.authorKey, default: [Int](repeating: 0, count: columns)][column(r)] += 1
@@ -182,7 +186,7 @@ extension RepositoryStatistics {
         for entry in shown {
             for c in 0..<columns { cells.append(HeatCell(row: entry.key, column: c, count: entry.counts[c])) }
         }
-        return HeatmapData(rows: shown.map(\.key), cells: cells,
+        return HeatmapData(rows: shown.map(\.key), columnLabels: columnLabels, cells: cells,
                            maxCount: cells.map(\.count).max() ?? 0,
                            omittedRows: max(0, ranked.count - maxRows))
     }

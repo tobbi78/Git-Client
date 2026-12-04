@@ -4720,6 +4720,152 @@ struct StatisticsViewModelTests {
     }
 }
 
+// MARK: - Detailstatistik (Records, Zeitraum, Heatmaps)
+
+@Suite("CommitDetailStatistics")
+struct CommitDetailStatisticsTests {
+
+    // 2026-12-04 (Freitag) 23:30:00 UTC = 1796427000
+    private let fridayUTC2330 = "1796427000"
+
+    @Test("parseCommitRecords: Offset +0100 verschiebt auf Samstag 00 Uhr")
+    func parseOffsetPositive() {
+        let line = "\(fridayUTC2330)\t2026-12-05 00:30:00 +0100\tA@X.com\tAnna"
+        let r = RepositoryStatistics.parseCommitRecords(line)
+        #expect(r.count == 1)
+        #expect(r[0].authorKey == "a@x.com")
+        #expect(r[0].weekday == 6)
+        #expect(r[0].hour == 0)
+    }
+
+    @Test("parseCommitRecords: Offset -0800 bleibt am Freitag 15 Uhr")
+    func parseOffsetNegative() {
+        let line = "\(fridayUTC2330)\t2026-12-04 15:30:00 -0800\ta@x.com\tAnna"
+        let r = RepositoryStatistics.parseCommitRecords(line)
+        #expect(r[0].weekday == 5)
+        #expect(r[0].hour == 15)
+    }
+
+    @Test("parseCommitRecords: Kaputte Zeilen werden übersprungen")
+    func parseBrokenLines() {
+        let out = "kaputt\n\n\(fridayUTC2330)\t2026-12-04 23:30:00 +0000\tb@x.com\tBob"
+        #expect(RepositoryStatistics.parseCommitRecords(out).count == 1)
+    }
+
+    @Test("utcOffsetSeconds: +0530, -0800, ungültig")
+    func offsetParsing() {
+        #expect(RepositoryStatistics.utcOffsetSeconds(fromAuthorDate: "2026-01-01 10:00:00 +0530") == 19800)
+        #expect(RepositoryStatistics.utcOffsetSeconds(fromAuthorDate: "2026-01-01 10:00:00 -0800") == -28800)
+        #expect(RepositoryStatistics.utcOffsetSeconds(fromAuthorDate: "unsinn") == 0)
+    }
+
+    private func rec(_ key: String, weekday: Int, hour: Int, ts: TimeInterval = 0) -> CommitRecord {
+        CommitRecord(date: Date(timeIntervalSince1970: ts), authorKey: key, weekday: weekday, hour: hour)
+    }
+
+    @Test("StatisticsPeriod.range: Presets und custom")
+    func periodRange() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        let now = Date(timeIntervalSince1970: 1796427000)
+        #expect(StatisticsPeriod.all.range(now: now, calendar: cal, customFrom: now, customTo: now) == nil)
+        let r30 = StatisticsPeriod.last30Days.range(now: now, calendar: cal, customFrom: now, customTo: now)
+        #expect(r30?.upperBound == now)
+        #expect(r30?.lowerBound == now.addingTimeInterval(-30 * 86400))
+        let year = StatisticsPeriod.thisYear.range(now: now, calendar: cal, customFrom: now, customTo: now)
+        #expect(year?.lowerBound == Date(timeIntervalSince1970: 1767225600)) // 2026-01-01
+        let day = Date(timeIntervalSince1970: 1796427000)
+        let custom = StatisticsPeriod.custom.range(now: now, calendar: cal, customFrom: day, customTo: day)
+        #expect(custom?.contains(day) == true)
+        #expect(custom?.contains(day.addingTimeInterval(86400)) == false)
+    }
+
+    @Test("filter + authors: Prozente beziehen sich auf den Zeitraum")
+    func filterAndAuthors() {
+        let records = [
+            rec("a", weekday: 1, hour: 9, ts: 100),
+            rec("a", weekday: 1, hour: 9, ts: 200),
+            rec("b", weekday: 2, hour: 10, ts: 300)
+        ]
+        let range = Date(timeIntervalSince1970: 250)...Date(timeIntervalSince1970: 400)
+        let filtered = RepositoryStatistics.filter(records, to: range)
+        #expect(filtered.count == 1)
+        let authors = RepositoryStatistics.authors(from: filtered)
+        #expect(authors.count == 1)
+        #expect(authors[0].percentage == 100)
+        #expect(RepositoryStatistics.filter(records, to: nil).count == 3)
+        #expect(RepositoryStatistics.authors(from: []).isEmpty)
+    }
+
+    @Test("aggregate(records:): Wochentag und Stunde stammen aus den Records")
+    func aggregateFromRecords() {
+        let records = [rec("a", weekday: 3, hour: 14, ts: 100), rec("a", weekday: 3, hour: 14, ts: 200)]
+        let s = RepositoryStatistics.aggregate(
+            records: records, authors: RepositoryStatistics.authors(from: records),
+            branchCount: 1, tagCount: 0
+        )
+        #expect(s.totalCommits == 2)
+        #expect(s.weekday[2].count == 2)
+        #expect(s.hourly[14].count == 2)
+    }
+
+    @Test("authorHeatmap: 7×24 Zellen, Zählung für gewählten Autor")
+    func authorHeatmapCounts() {
+        let records = [
+            rec("a", weekday: 1, hour: 9), rec("a", weekday: 1, hour: 9),
+            rec("a", weekday: 7, hour: 23), rec("b", weekday: 1, hour: 9)
+        ]
+        let h = RepositoryStatistics.authorHeatmap(records, authorKey: "a")
+        #expect(h.cells.count == 168)
+        #expect(h.cells.first { $0.row == "Mo" && $0.column == 9 }?.count == 2)
+        #expect(h.cells.first { $0.row == "So" && $0.column == 23 }?.count == 1)
+        #expect(h.maxCount == 2)
+    }
+
+    @Test("hourHeatmap: nur Commits der Stunde, Autoren absteigend")
+    func hourHeatmapCounts() {
+        let records = [
+            rec("a", weekday: 2, hour: 10), rec("b", weekday: 2, hour: 10), rec("b", weekday: 5, hour: 10),
+            rec("a", weekday: 2, hour: 11)
+        ]
+        let h = RepositoryStatistics.hourHeatmap(records, hour: 10)
+        #expect(h.rows == ["b", "a"])
+        #expect(h.cells.first { $0.row == "b" && $0.column == 4 }?.count == 1)
+        #expect(h.cells.reduce(0) { $0 + $1.count } == 3)
+    }
+
+    @Test("weekdayHeatmap: Zeilenlimit meldet ausgelassene Autoren")
+    func weekdayHeatmapLimit() {
+        let records = (0..<5).map { rec("u\($0)", weekday: 4, hour: $0) }
+        let h = RepositoryStatistics.weekdayHeatmap(records, weekday: 4, maxRows: 3)
+        #expect(h.rows.count == 3)
+        #expect(h.omittedRows == 2)
+        #expect(RepositoryStatistics.weekdayHeatmap(records, weekday: 1).cells.isEmpty)
+    }
+
+    @Test("ViewModel: Zeitraumwechsel aktualisiert Statistik und Autor-Fallback")
+    @MainActor
+    func viewModelPeriodChange() async {
+        let bm = RepositoryBookmark(name: "T", path: URL(fileURLWithPath: "/tmp/t"))
+        let vm = StatisticsViewModel(repository: bm)
+        let now = Date()
+        let old = now.addingTimeInterval(-400 * 86400)
+        await vm.apply(records: [
+            rec("alt", weekday: 1, hour: 8, ts: old.timeIntervalSince1970),
+            rec("alt", weekday: 1, hour: 8, ts: old.timeIntervalSince1970),
+            rec("neu", weekday: 2, hour: 9, ts: now.addingTimeInterval(-86400).timeIntervalSince1970)
+        ])
+        #expect(vm.statistics?.totalCommits == 3)
+        #expect(vm.selectedAuthorKey == "alt")
+
+        vm.period = .last12Months
+        await vm.settle()
+        #expect(vm.statistics?.totalCommits == 1)
+        #expect(vm.selectedAuthorKey == "neu")
+        #expect(vm.hasCommits)
+    }
+}
+
 // MARK: - AppModel — Erweitert
 
 @Suite("AppModel — Erweitert")

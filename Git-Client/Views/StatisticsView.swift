@@ -207,17 +207,10 @@ struct StatisticsView: View {
             }
             VStack(alignment: .leading, spacing: 8) {
                 subHeader(vm.detailMode == .author ? "Summe pro Wochentag" : "Summe pro Autor")
-                Chart(perRow, id: \.label) { item in
-                    BarMark(x: .value("Commits", item.total), y: .value("Zeile", item.label))
-                        .foregroundStyle(Color.accentColor.gradient)
-                        .annotation(position: .trailing, spacing: 6) {
-                            Text("\(item.total)")
-                                .font(.caption2)
-                                .foregroundStyle(Color.secondary)
-                        }
-                }
-                .chartYScale(domain: data.rows)
-                .frame(height: CGFloat(data.rows.count) * 26 + 20)
+                barRows(
+                    perRow.map { ($0.label, $0.total, "\($0.total)") },
+                    labelWidth: data.rows == RepositoryStatistics.weekdayLabels ? 30 : 250
+                )
             }
         }
     }
@@ -322,25 +315,11 @@ struct StatisticsView: View {
         VStack(alignment: .leading, spacing: 14) {
             sectionHeader("Commits pro Autor")
             let top = Array(s.authors.prefix(15))
-            // Swift Charts rendert domain[0] oben → absteigend sortiertes Array direkt verwenden
-            let domain = top.map { $0.name }
-            Chart(top) { author in
-                BarMark(
-                    x: .value("Commits", author.commitCount),
-                    y: .value("Autor", author.name)  // name = E-Mail, eindeutig nach Gruppierung
-                )
-                .foregroundStyle(Color.accentColor.gradient)
-                .annotation(position: .trailing, spacing: 6) {
-                    Text(String(format: "%.1f%% (%d)", author.percentage, author.commitCount))
-                        .font(.caption2)
-                        .foregroundStyle(Color.secondary)
-                }
-            }
-            .chartYScale(domain: domain)
-            .chartYAxis {
-                AxisMarks { _ in AxisValueLabel() }
-            }
-            .frame(height: CGFloat(top.count) * 30 + 20)
+            // name = E-Mail, eindeutig nach Gruppierung
+            barRows(
+                top.map { ($0.name, $0.commitCount, String(format: "%.1f%% (%d)", $0.percentage, $0.commitCount)) },
+                labelWidth: 250
+            )
         }
     }
 
@@ -407,6 +386,37 @@ struct StatisticsView: View {
                     }
                 }
                 .frame(height: 130)
+            }
+        }
+    }
+
+    /// Horizontale Balkenliste (Label links, Balken proportional zum Maximum, Wert rechts).
+    /// Eigene Views statt Swift Charts: Charts mit Text-Achse zeichnen hier zu dünne,
+    /// versetzte Balken.
+    private func barRows(
+        _ items: [(label: String, value: Int, detail: String)],
+        labelWidth: CGFloat
+    ) -> some View {
+        let maxValue = Swift.max(items.map(\.value).max() ?? 1, 1)
+        return VStack(alignment: .leading, spacing: 6) {
+            ForEach(items, id: \.label) { item in
+                HStack(spacing: 8) {
+                    Text(item.label)
+                        .font(.caption)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(width: labelWidth, alignment: .leading)
+                    GeometryReader { geo in
+                        RoundedRectangle(cornerRadius: 3)
+                            .fill(Color.accentColor.gradient)
+                            .frame(width: Swift.max(2, geo.size.width * CGFloat(item.value) / CGFloat(maxValue)))
+                    }
+                    .frame(height: 16)
+                    Text(item.detail)
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(Color.secondary)
+                        .frame(width: 100, alignment: .leading)
+                }
             }
         }
     }
